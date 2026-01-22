@@ -3,7 +3,7 @@ With
 -- ** Update dates before running **
 dts As (
   Select
-      to_date('20260106', 'yyyymmdd') As start_dt
+      to_date('20250901', 'yyyymmdd') As start_dt
     , to_date('20260112', 'yyyymmdd') As stop_dt
     , 2026 As fiscal_year
   From DUAL
@@ -18,6 +18,7 @@ dts As (
   Left Join mv_entity e
     On e.donor_id = t.donor_id      
 )
+
 , count_anonymous As (
   Select
     tx_id
@@ -26,6 +27,7 @@ dts As (
   From pre_ad
   Group By tx_id
 )
+
 , final_names As (
   Select
     pre_ad.tx_id
@@ -39,6 +41,7 @@ dts As (
   Where ca.credited_donor_name_counts = ca.anonymous_counts
     Or pre_ad.donor_name <> 'Anonymous'
 )
+
 , ad As (
   Select tx_id
     , listagg(donor_name, chr(13)) Within Group (Order By donor_name) As all_credited_donors
@@ -47,32 +50,32 @@ dts As (
   Group By tx_id
 )
 
-, all_gift_officers as (
-  select 
-    v_ksm_gifts_ngc.tx_id,
-    -- Aggregate all unique gift officer names (prospect managers first, then LAGMs if different)
-    trim(chr(13) from 
-      listagg(distinct prospect_manager_name, chr(13)) 
-        within group (order by prospect_manager_name) ||
-      chr(13) ||
-      listagg(distinct case when lagm_name != prospect_manager_name then lagm_name end, chr(13)) 
-        within group (order by lagm_name)
-    ) as all_gift_officers
+-- Get prospect managers and LAGMs for all gifts
+, all_gift_officers_base as (
+  select distinct
+    v_ksm_gifts_ngc.tx_id
+    ,prospect_manager_name as gift_officer_name
   from v_ksm_gifts_ngc
-  cross join dts
-  -- Join to assignments to get gift officer names
   left join mv_assignments 
     on mv_assignments.donor_id = v_ksm_gifts_ngc.donor_id
-  where
-    -- Filter to gifts within the date range
-    (
-      (v_ksm_gifts_ngc.credit_date between dts.start_dt and dts.stop_dt)
-      or (v_ksm_gifts_ngc.entry_date between dts.start_dt and dts.stop_dt)
-    )
-    and v_ksm_gifts_ngc.fiscal_year = dts.fiscal_year
-    and v_ksm_gifts_ngc.hard_credit_amount >= 10000
-    and v_ksm_gifts_ngc.gypm_ind in ('P', 'G')
-  group by v_ksm_gifts_ngc.tx_id
+  where prospect_manager_name is not null
+  union
+  select distinct
+    v_ksm_gifts_ngc.tx_id
+    ,lagm_name as gift_officer_name
+  from v_ksm_gifts_ngc
+  left join mv_assignments 
+    on mv_assignments.donor_id = v_ksm_gifts_ngc.donor_id
+  where lagm_name is not null
+)
+
+-- Roll up all gift officers per gift
+, all_gift_officers as (
+  select 
+    tx_id
+    ,listagg(gift_officer_name, chr(13)) within group (order by gift_officer_name) as all_gift_officers
+  from all_gift_officers_base
+  group by tx_id
 )
 
 -- Base Table
